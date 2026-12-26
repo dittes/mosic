@@ -1,0 +1,12 @@
+{
+  "app": "Mosic",
+  "assets": [
+    { "files": ["fonts/hanken-grotesk.woff2"], "kind": "font", "name": "Hanken Grotesk", "source": "https://github.com/marcologous/hanken-grotesk", "via": "@fontsource-variable/hanken-grotesk", "license": "SIL Open Font License 1.1", "text": "fonts/LICENSE-hanken-grotesk.txt" },
+    { "files": ["fonts/fraunces-italic.woff2"], "kind": "font", "name": "Fraunces Italic", "source": "https://github.com/undercasetype/Fraunces", "via": "@fontsource-variable/fraunces", "license": "SIL Open Font License 1.1", "text": "fonts/LICENSE-fraunces.txt" },
+    { "files": ["js/audio/patches.js", "js/audio/graph.js"], "kind": "sound", "name": "Mosic instruments and impulse responses", "source": "Synthesised in the browser from this source file. No samples or recordings.", "license": "Original to this project" },
+    { "files": ["js/visual/gl.js", "js/visual/silk.js", "js/visual/halo.js", "js/visual/ink.js", "js/visual/resonance.js", "js/visual/orrery.js", "js/visual/tide.js"], "kind": "texture", "name": "Silk, Halo, Ink, Resonance, Orrery and Tide", "source": "Drawn by shaders in these source files. No image textures.", "license": "Original to this project" },
+    { "files": ["icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/cover.jpg"], "kind": "image", "name": "Icons and cover", "source": "Drawn for this project; the cover is a still from the app.", "license": "Original to this project" }
+  ],
+  "models": [],
+  "libraries": []
+}
