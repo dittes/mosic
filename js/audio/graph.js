@@ -30,11 +30,11 @@ function impulse(ctx, id) {
   }
   const b = ctx.createBuffer(2, ch[0].length, sr); b.copyToChannel(ch[0], 0); b.copyToChannel(ch[1], 1); return b;
 }
-const SENDS = { drums: [0, .1], bass: [0, .02], chords: [.12, .42], melody: [.5, .5], air: [.2, .75] };
-const CUT = { drums: 18000, bass: 3000, chords: 6800, melody: 9000, air: 9500 };
-const LOW = { drums: 26, bass: 26, chords: 120, melody: 160, air: 380 };
+const SENDS = { drums: [0, .1], bass: [0, .02], chords: [.12, .42], melody: [.5, .5], air: [.2, .75], world: [.34, .55] };
+const CUT = { drums: 18000, bass: 3000, chords: 6800, melody: 9000, air: 9500, world: 15000 };
+const LOW = { drums: 26, bass: 26, chords: 120, melody: 160, air: 380, world: 48 };
 /** Gentle tape-like drive per part, and how far each part steps back when the kick lands: depth and recovery. */
-const DRIVE = { drums: 1.6, bass: 2, chords: 1.3, melody: 1.2, air: 1 };
+const DRIVE = { drums: 1.6, bass: 2, chords: 1.3, melody: 1.2, air: 1, world: 1.1 };
 const DUCK = { bass: [.5, .07], chords: [.3, .11], air: [.35, .14] };
 /** Slow stereo chorus. Rates are rounded to whole cycles per loop in a render, so the loop point stays seamless. */
 const CHORUS = { chords: .36, air: .45 }, SWEEP = [[.011, .31, .0021], [.017, .43, -.0021]];
@@ -124,6 +124,7 @@ export class Graph {
       set(s.f.frequency, clamp(CUT[tr.id] * 2 ** ((col - .55) * 5 + (tr.cutoff ?? 0) / 40), 120, this.top));
       set(s.d.gain, d * sp * 1.1); set(s.r.gain, r * sp * 1.25);
     }
+    { const s = this.strips.world, [d, r] = SENDS.world; set(s.g.gain, .9); set(s.f.frequency, clamp(CUT.world * 2 ** ((col - .55) * 3), 400, this.top)); set(s.d.gain, d * sp * 1.1); set(s.r.gain, (.12 + r * sp) * 1.25); }
     const dt = clamp(secondsPerTick(p.tempo) * STEP * 3, .05, 1.9); if (dt !== this.dt) { this.dt = dt; set(this.dl.delayTime, dt); set(this.dr.delayTime, dt); }
   }
   /** Terrain curves; positions are ticks, values 0..100 with a neutral centre. */

@@ -20,8 +20,9 @@ A visitor who already has Mosic open keeps that version until all its tabs are c
 ## Where things are
 - `js/core` project format, validation, undo history
 - `js/music` composer, theory, palettes, performance tools
-- `js/audio` instruments, mixer, limiter, live player, WAV renderer
+- `js/audio` instruments (`struck.js` models harp, marimba and crystal), mixer, limiter, live player, WAV renderer
 - `js/visual` Silk, Halo, Ink, Resonance, Orrery, Tide, the light and glow stage (`gl.js`) and the 2D fallback
+- `js/worlds` four playable pictures: Mandala, Rain Harp (`strings.js`), Echo Pond, Aurora Choir. `world.js` is their host: it tunes them to the piece's chords, plays them through the engine's `guest` hook and writes them into the melody track. `light.js` draws lines and points of light, with a 2D fallback
 - `js/ui` editors and dialogs, `js/main.js` joins them
 - `js/io` library, remix links, MIDI, clips, recordings
 - `imprint.html` imprint, privacy, credits. `licenses.json` source and license of every shipped asset

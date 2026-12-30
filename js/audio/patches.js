@@ -1,4 +1,5 @@
 import { stream } from '../core/util.js';
+import { sample } from './struck.js';
 const hz = m => 440 * 2 ** ((m - 69) / 12);
 
 const noiseCache = new WeakMap();
@@ -132,10 +133,53 @@ export const BANK = {
     }
     void dur; return v.done(end);
   },
+  'harp@1': struck('harp', .54, 900, 9), 'marimba@1': struck('marimba', .60, 1100, 8), 'crystal@1': struck('crystal', .42, 2200, 6),
+  'choir@1': sung('choir'), 'bow@1': sung('bow'), 'aura@1': sung('aura'),
   'breath@1': airPatch({ a: .35, q: 8, g: 2, tone: .03, mult: [2, 4] }),
   'wire@1': airPatch({ a: .2, q: 26, g: 2.2, tone: .014, mult: [2, 3.01], trem: 5.3 }),
   'mist@1': airPatch({ a: .45, q: 5, g: 1.6, tone: .04, mult: [1, 2, 4] }),
 };
+/** A modelled note: a softer touch is also a darker one. It rings on after a short note, as strings and bars do. */
+function struck(kind, level, dark, open) {
+  return (v, m, vel, dur) => {
+    const { buffer, rate } = sample(v.ctx, kind, m), g = vel / 127, out = v.gain(level * (g * g * .7 + g * .3)), lp = v.filter('lowpass', dark * 2 ** (g * open * .55), .3, out), s = v.ctx.createBufferSource();
+    s.buffer = buffer; s.playbackRate.value = rate; s.connect(lp); s.start(v.t); v.src.push(s); void dur; return v.done(v.t + buffer.duration / rate);
+  };
+}
+/** Bodies for held sounds. `at(b)` gives [frequency, sharpness, level] of each resonance for a brightness from 0 to 1. */
+const BODY = {
+  choir: { waves: [['sawtooth', 1, .5, -7], ['sawtooth', 1, .5, 8], ['sine', 1, .5, 0]], breath: .05, vib: [5.1, 9], level: .60, at: b => [[330 + 430 * b, 5, 1], [820 + 420 * b, 8, .62], [2350 + 350 * b, 9, .10 + .34 * b], [3250, 9, .04 + .2 * b]], through: .10, cut: b => 900 + 3000 * b },
+  bow: { waves: [['sawtooth', 1, .42, -9], ['sawtooth', 1, .42, 5], ['sawtooth', 1, .3, 14]], breath: .025, vib: [5.6, 11], level: .52, at: b => [[290, 3, .5], [560, 3, .42], [1250, 2.4, .2 + .3 * b], [2900, 2.5, .05 + .32 * b]], through: .30, cut: b => 700 + 5200 * b * b },
+  aura: { waves: [['sine', 1, .8, -3], ['sine', 2.002, .3, 3], ['triangle', 1, .3, 5], ['sine', 3.01, .12, 0]], breath: .07, vib: [4.2, 5], level: .30, at: b => [[1400 + 1800 * b, 3, .4]], through: .62, cut: b => 900 + 5200 * b },
+};
+/** Sources, resonances and vibrato of a held sound. Used by notes in a score and by a hand in the Worlds view. */
+class Held {
+  constructor(ctx, out, kind, t, b) {
+    const K = this.K = BODY[kind]; this.ctx = ctx; this.nodes = []; this.src = []; const N = n => (this.nodes.push(n), n), G = (v, to) => { const g = N(ctx.createGain()); g.gain.value = v; g.connect(to); return g; };
+    this.in = N(ctx.createGain()); this.bands = K.at(b).map(([f, q, g]) => { const p = N(ctx.createBiquadFilter()), a = G(g, out); p.type = 'bandpass'; p.frequency.value = f; p.Q.value = q; this.in.connect(p); p.connect(a); return [p.frequency, a.gain]; });
+    this.lp = N(ctx.createBiquadFilter()); this.lp.type = 'lowpass'; this.lp.Q.value = .4; this.lp.frequency.value = K.cut(b); this.in.connect(this.lp); this.lp.connect(G(K.through, out));
+    this.lfo = ctx.createOscillator(); this.lfo.frequency.value = K.vib[0]; this.depth = N(ctx.createGain()); this.depth.gain.setValueAtTime(0, t); this.depth.gain.setTargetAtTime(K.vib[1], t + .25, .5); this.lfo.connect(this.depth); this.lfo.start(t); this.src.push(this.lfo);
+    const n = ctx.createBufferSource(); n.buffer = noise(ctx); n.loop = true; n.connect(G(K.breath, this.in)); n.start(t, (t * 3.1) % 1.6); this.src.push(n); this.G = G;
+  }
+  tone(m, level, t) { const g = this.G(level, this.in), o = this.K.waves.map(([type, r, a, det]) => { const x = this.ctx.createOscillator(); x.type = type; x.frequency.value = hz(m) * r; x.detune.value = det; this.depth.connect(x.detune); x.connect(this.G(a, g)); x.start(t); this.src.push(x); return [x.frequency, r]; }); return { level: g.gain, to: (n, at, glide) => o.forEach(([f, r]) => f.setTargetAtTime(hz(n) * r, at, glide)) }; }
+  bright(b, t, tau = .06) { this.K.at(b).forEach(([f, , g], i) => { this.bands[i][0].setTargetAtTime(f, t, tau); this.bands[i][1].setTargetAtTime(g, t, tau); }); this.lp.frequency.setTargetAtTime(this.K.cut(b), t, tau); }
+  free() { for (const n of this.nodes) n.disconnect(); }
+}
+function sung(kind) {
+  return (v, m, vel, dur) => {
+    const g = vel / 127, rel = v.t + Math.max(.16, dur), b = .2 + g * .55, a = Math.min(.16, .05 + dur * .12), e = v.env(BODY[kind].level * (.3 + .7 * g), a, 2, .9, rel, .22), x = new Held(v.ctx, e, kind, v.t, b);
+    x.tone(m, 1, v.t); v.src.push(...x.src); v.done(rel + 1.4); v.onend = () => x.free(); return v;
+  };
+}
+/** A held voice under a hand: a lead with quieter notes beneath it, all free to glide. Looks like any other voice to the engine. */
+export class Singer {
+  constructor(ctx, out, kind, { time, notes, bright, level, pan = 0 }) {
+    this.t = time; this.end = Infinity; this.off = false; this.ctx = ctx; this.pan = ctx.createStereoPanner(); this.pan.pan.value = pan; this.pan.connect(out); this.g = ctx.createGain(); this.g.gain.value = 0; this.g.connect(this.pan); this.k = BODY[kind].level;
+    this.x = new Held(ctx, this.g, kind, time, bright); this.tones = notes.map((m, i) => this.x.tone(m, i ? .42 : .8, time)); this.g.gain.setValueAtTime(0, time); this.g.gain.setTargetAtTime(this.k * level, time, .055);
+  }
+  set({ time, notes, bright, level, pan }, glide = .045) { if (this.end < Infinity) return; notes?.forEach((m, i) => this.tones[i]?.to(m, time, i ? .09 : glide)); if (bright != null) this.x.bright(bright, time); if (level != null) this.g.gain.setTargetAtTime(this.k * level, time, .06); if (pan != null) this.pan.pan.setTargetAtTime(pan, time, .06); }
+  stop(t = this.ctx.currentTime, fade = .35) { if (this.end < Infinity) return; t = Math.max(t, this.t); this.end = t + fade * 5; this.g.gain.cancelScheduledValues(t); this.g.gain.setTargetAtTime(0, t, fade); for (const s of this.x.src) s.stop(this.end); this.x.src[0].onended = () => { this.x.free(); this.g.disconnect(); this.pan.disconnect(); this.off = true; }; }
+}
 function airPatch(P) {
   return (v, m, vel, dur) => {
     const f = hz(m), g = vel / 127, rel = v.t + dur * .8, e = v.env(P.g * g * .62, Math.max(.08, dur * P.a), 4, .8, rel, Math.max(.15, dur * .12));
@@ -146,14 +190,14 @@ function airPatch(P) {
   };
 }
 
-export function play(ctx, out, patch, { time, midi, velocity, dur, phase }) {
-  return (BANK[patch] ?? BANK['glass@1'])(new Voice(ctx, out, time, phase, PAN(patch, midi)), midi, velocity, dur);
+export function play(ctx, out, patch, { time, midi, velocity, dur, phase, pan }) {
+  return (BANK[patch] ?? BANK['glass@1'])(new Voice(ctx, out, time, phase, pan ?? PAN(patch, midi)), midi, velocity, dur);
 }
 
 /** Where each note sits. Low notes and the kick stay in the middle. */
 const PAN = (patch, m) => {
   if (/felt|clip|bowed/.test(patch)) return Math.max(-.6, Math.min(.6, (m - 63) / 17));
-  if (/glass|bell/.test(patch)) return ((m * 7) % 12 - 5.5) / 14;
+  if (/glass|bell|marimba|crystal|harp/.test(patch)) return ((m * 7) % 12 - 5.5) / 14;
   if (/brush|metal|stone/.test(patch)) return { 36: null, 38: -.05, 42: .28 }[m] === undefined ? -.35 : { 36: null, 38: -.05, 42: .28 }[m];
   return null;
 };

@@ -48,7 +48,7 @@ export class Stage {
     this.absorb(p, dt, tick);
     if (!this.freeze) this.ink.update(dt, this.motion);
     const showTick = this.recording ? -1 : still ? Math.floor(tick / 240) * 240 : tick;
-    const line = this.recording ? 0 : this.view === 'watch' ? (this.id === 'silk' ? 1 : 0) : 1; this.lineA = (this.lineA ?? line) + (line - (this.lineA ?? line)) * Math.min(1, dt * 5);
+    const line = this.recording || this.world ? 0 : this.view === 'watch' ? (this.id === 'silk' ? 1 : 0) : 1; this.lineA = (this.lineA ?? line) + (line - (this.lineA ?? line)) * Math.min(1, dt * 5);
     this.ink.draw(Math.min(devicePixelRatio || 1, 2), showTick, this.lineA); if (this.recording) this.trace(this.ink.ctx, this.ink.canvas.clientWidth, this.ink.canvas.clientHeight);
     const idle = !this.engine.playing && !this.recording?.playing;
     if (this.freeze || (still && !this.dirty && this.n % 12) || (idle && this.n % 2 && !this.ink.busy)) return; this.dirty = false;
@@ -59,9 +59,9 @@ export class Stage {
     const c = this.flat ? this.c2d : this.canvas, w = c.clientWidth, h = c.clientHeight; if (!w || !h) return; const d = Math.min(devicePixelRatio || 1, 1.5) * [1, 1, .8, .6][this.tier], W = Math.round(w * d), H = Math.round(h * d);
     const cap = this.capture; if (cap && !this.flat) return this.film(cap, v);
     v.aspect = w / h; v.tier = this.tier; v.curveAt = nx => this.ink.curveNdc(nx, h);
-    if (this.flat) { if (c.width !== W) c.width = W; if (c.height !== H) c.height = H; flat(c.getContext('2d'), W, H, v, this.fade); return; }
-    const s = this.scenes[this.id]; if (!s || this.gl.isContextLost()) return; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-    compose(this.gl, this.post, s, v, W, H, { fade: this.fade, seed: this.motion === 'still' ? 1 : this.n % 61 });
+    if (this.flat) { if (c.width !== W) c.width = W; if (c.height !== H) c.height = H; if (this.world) this.world.flat(c.getContext('2d'), W, H, v); else flat(c.getContext('2d'), W, H, v, this.fade); return; }
+    const s = this.world ?? this.scenes[this.id]; if (!s || this.gl.isContextLost()) return; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    compose(this.gl, this.post, s, v, W, H, { fade: this.world ? 1 : this.fade, seed: this.motion === 'still' ? 1 : this.n % 61 });
     if (!this.shot || now2() - this.shotAt > 1500) { this.shotAt = now2(); this.shot ??= Object.assign(document.createElement('canvas'), { width: 192, height: 144 }); const k = Math.max(192 / W, 144 / H), x = this.shot.getContext('2d'); x.drawImage(c, (192 - W * k) / 2, (144 - H * k) / 2, W * k, H * k); }
   }
   /** One frame for the clip recorder: the scene and the line composed for the clip's own shape. */

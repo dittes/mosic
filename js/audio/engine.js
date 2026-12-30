@@ -1,14 +1,14 @@
 import { BAR, STEP, TPQ, secondsPerTick, clamp } from '../core/util.js';
 import { audibleEvents } from '../music/composer.js';
 import { Graph } from './graph.js';
-import { play } from './patches.js';
+import { play, Singer } from './patches.js';
 
 const AHEAD = .1, WAKE = 25, MAX_VOICES = 24, CHUNK = 60;
 
 export class Engine {
   constructor(store) {
     this.store = store; this.playing = false; this.pos = 0; this.volume = .8; this.offset = 0; this.voices = []; this.ring = []; this.segments = [];
-    this.pending = null; this.listeners = new Set(); this.held = new Map(); this.ctx = null; this.loops = 0;
+    this.pending = null; this.listeners = new Set(); this.held = new Map(); this.ctx = null; this.loops = 0; this.guest = null; // a guest plays along: { mask, run(tick, end, time, secondsPerTick) }
     store.on(e => this.changed(e));
   }
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
@@ -73,11 +73,12 @@ export class Engine {
       const p = this.store.project, L = p.bars * BAR; if (this.cursor >= L) this.cursor = 0;
       const spt = secondsPerTick(p.tempo), end = Math.min(this.cursor + CHUNK, L, (Math.floor(this.cursor / BAR) + 1) * BAR);
       if (this.cursor % STEP === 0 || this.cursor === 0) this.graph.automate(p, this.cursor, this.cursorTime);
-      for (const tr of p.tracks) for (const ev of this.list(p, tr)) { if (ev.tick >= end) break; if (ev.tick >= this.cursor) this.trigger(p, tr, ev, this.cursorTime + (ev.tick - this.cursor) * spt, ev.length * spt); }
+      for (const tr of p.tracks) if (!this.guest?.mask.has(tr.id)) for (const ev of this.list(p, tr)) { if (ev.tick >= end) break; if (ev.tick >= this.cursor) this.trigger(p, tr, ev, this.cursorTime + (ev.tick - this.cursor) * spt, ev.length * spt); }
+      this.guest?.run(this.cursor, end, this.cursorTime, spt);
       this.cursorTime += (end - this.cursor) * spt; this.cursor = end;
       if (end === L) {
         this.cursor = 0; this.loops++;
-        if (!p.loop) { this.ending = this.cursorTime + 2.5; this.segments.push({ time: this.cursorTime, tick: L - 1, tps: 0, loop: this.loops }); break; }
+        if (!p.loop && !this.guest) { this.ending = this.cursorTime + 2.5; this.segments.push({ time: this.cursorTime, tick: L - 1, tps: 0, loop: this.loops }); break; }
         this.segments.push({ time: this.cursorTime, tick: 0, tps: this.tps(), loop: this.loops }); this.say('loop', { loops: this.loops });
       }
     }
@@ -93,10 +94,17 @@ export class Engine {
     this.ring.push({ time, track: tr.id, midi: ev.midi, velocity: ev.velocity, dur, id: ev.id, muted: tr.mute || (p.tracks.some(t => t.solo) && !tr.solo) }); if (this.ring.length > 512) this.ring.shift();
   }
   heard(tr) { return !tr.mute && (tr.solo || !this.store.project.tracks.some(t => t.solo)); }
+  /** One note from a guest, through its own channel. */
+  strike(patch, midi, velocity, time, dur, pan) { this.room(time); const v = play(this.ctx, this.graph.strips.world.in, patch, { time, midi, velocity, dur, pan }); v.track = 'world'; this.voices.push(v); return v; }
+  sing(kind, opts) { const v = new Singer(this.ctx, this.graph.strips.world.in, kind, opts); v.track = 'world'; this.voices.push(v); return v; }
   sound(tr, midi, velocity, time, dur) {
-    const alive = this.voices.filter(v => v.t <= time && v.end > time + .02 && !v.off);
-    if (alive.length >= MAX_VOICES) { const old = alive.sort((a, b) => (a.track === 'bass') - (b.track === 'bass') || a.t - b.t)[0]; old.stop(time, .02); this.voices.splice(this.voices.indexOf(old), 1); }
+    this.room(time);
     const v = play(this.ctx, this.graph.strips[tr.id].in, tr.patch, { time, midi, velocity, dur }); v.track = tr.id; if (tr.id === 'drums' && midi === 36) { v.kick = velocity / 127; if (this.heard(tr)) this.graph.duckAt(time, v.kick); } this.voices.push(v); return v;
+  }
+  /** Make space for a note: past the limit the oldest voice goes, bass last. */
+  room(time) {
+    const alive = this.voices.filter(v => v.t <= time && v.end > time + .02 && !v.off);
+    if (alive.length >= (this.guest ? MAX_VOICES * 2 : MAX_VOICES)) { const last = v => v.track === 'bass' || v.end === Infinity, old = alive.sort((a, b) => last(a) - last(b) || a.t - b.t)[0]; old.stop(time, .02); this.voices.splice(this.voices.indexOf(old), 1); }
   }
 
   /* ---------- staged takes ---------- */

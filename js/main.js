@@ -85,7 +85,7 @@ app.pause = () => app.recording ? (app.recording.pause(), refresh()) : engine.pa
 app.toggle = () => playing() ? app.pause() : app.play();
 app.stop = () => { if (app.recording) { app.recording.stop(); refresh(); } else engine.stop(); };
 const playing = () => app.recording ? app.recording.playing : engine.playing;
-app.undo = () => { ink.cancel(); const l = store.undo(); app.say(l ? `Undid ${l.toLowerCase()}` : 'Nothing to undo'); }; app.redo = () => { const l = store.redo(); app.say(l ? `Redid ${l.toLowerCase()}` : 'Nothing to redo'); };
+app.undo = () => { if (app.view === 'worlds' && app.worlds) return app.worlds.undo(); ink.cancel(); const l = store.undo(); app.say(l ? `Undid ${l.toLowerCase()}` : 'Nothing to undo'); }; app.redo = () => { if (app.view === 'worlds' && app.worlds) return app.worlds.redo(); const l = store.redo(); app.say(l ? `Redid ${l.toLowerCase()}` : 'Nothing to redo'); };
 engine.on(e => {
   if (e.type === 'bar' && app.drifting && ++app.driftBars > 1 && (app.driftBars - 1) % 8 === 0) { const r = app.T.drift(store.project, newSeed()); if (r) { app.drifts.unshift({ label: `${partName(r.part)}, ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`, project: store.project }); app.drifts.length = Math.min(8, app.drifts.length); store.commit('Drift', r.project, { say: `Drift changed ${partName(r.part)}` }); } }
   if (e.type === 'pending' && e.applied && app.note) { app.toast(app.note); app.note = ''; }
@@ -99,12 +99,13 @@ const TOOLS = ['terrain', 'board', 'pads']; let tools = {}, toolKey = null;
 app.setView = v => { const want = v === 'draw' ? `#/draw/${app.tool ?? app.part}` : `#/${v}`; if (location.hash !== want) location.hash = want; else route(); };
 app.setPart = id => { app.part = id; app.tool = null; app.setView('draw'); }; app.setTool = id => { app.tool = id; app.setView('draw'); };
 async function route() {
-  const m = /^#\/(play|draw|watch|open)(?:\/([\w.~+-]+))?/.exec(location.hash);
+  const m = /^#\/(play|worlds|draw|watch|open)(?:\/([\w.~+-]+))?/.exec(location.hash);
   if (location.hash.startsWith('#r=')) { const code = location.hash.slice(3); history.replaceState(null, '', '#/play'); await openLink(code); }
   else if (m?.[1] === 'open') { history.replaceState(null, '', '#/play'); await app.openSaved(m[2]); }
   const v = m && m[1] !== 'open' ? m[1] : 'play', was = app.view; if (v === 'draw' && m[2]) { if (TOOLS.includes(m[2])) app.tool = m[2]; else if (PARTS.some(p => p.id === m[2])) { app.part = m[2]; app.tool = null; } }
-  if (app.recording && v === 'draw') { app.toast('This recording has no editable notes.', { action: () => app.newScore(), label: 'Start a new score' }); location.hash = '#/play'; return; }
-  if (was === 'watch' && v !== 'watch' && document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); app.view = stage.view = v; body.dataset.view = v; ink.cancel(); if (v === 'watch') { wake(); if (was !== 'watch') requestAnimationFrame(() => $('watch').querySelector('button')?.focus({ preventScroll: true })); }
+  if (app.recording && (v === 'draw' || v === 'worlds')) { app.toast(v === 'draw' ? 'This recording has no editable notes.' : 'Worlds play along with a score, not with a recording.', { action: () => app.newScore(), label: 'Start a new score' }); location.hash = '#/play'; return; }
+  if (v === 'worlds' && !app.worlds) { try { const { Worlds } = await import('./worlds/world.js'); app.worlds ??= new Worlds(app); } catch (e) { console.warn(e); app.toast('Worlds did not load. Check the connection and try again.'); location.hash = '#/play'; return; } if (!location.hash.startsWith('#/worlds')) return; }
+  if (was === 'watch' && v !== 'watch' && document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); app.view = stage.view = v; body.dataset.view = v; ink.cancel(); if (v === 'worlds') { if (!app.started) { app.started = true; body.dataset.state = 'on'; queueSave(); } app.worlds.enter(); } else app.worlds?.leave(); if (v === 'watch') { wake(); if (was !== 'watch') requestAnimationFrame(() => $('watch').querySelector('button')?.focus({ preventScroll: true })); }
   for (const a of document.querySelectorAll('#views a')) a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   if (was !== v || toolKey !== app.tool) { const t = tools[toolKey]; t?.leave?.(); toolKey = app.tool; if (!t || app.tool !== toolKey) app.marking = false; } if (v !== 'draw') { ink.ghosts = null; ink.sel.clear(); app.fit = null; }
   if (v === 'draw' && was !== 'draw') { app.bar = clamp(Math.floor(engine.position() / BAR), 0, store.project.bars - 1); ink.win = { start: app.bar * BAR, len: innerWidth < 768 ? BAR / 2 : BAR }; } refreshNow(); app.layout();
@@ -115,6 +116,7 @@ app.layout = () => {
   if (v === 'draw') { const r = $('body')?.getBoundingClientRect(); if (r?.width) ink.rect = { x: r.left + 42, y: r.top + 16, w: Math.max(100, r.width - 56), h: Math.max(60, r.height - 34) }; }
   else if (v === 'watch') { const L = Math.min(phone ? 2 : 4, store.project.bars) * BAR; ink.rect = { x: W * .06, y: H * .26, w: W * .88, h: H * .34 }; ink.setWindow(Math.floor(engine.position() / L) * L, L); }
   else { const L = Math.min(phone ? 2 : 4, store.project.bars) * BAR, a = H - top - foot, b = short ? 118 : phone ? 170 : 176, head = short ? 44 : phone ? 120 : 150, x = phone ? 24 : Math.max(52, W * .06); ink.rect = { x, y: top + head, w: W - x * 2 - side, h: Math.max(70, (a - head - b) * (phone ? .82 : .9)) }; ink.setWindow(Math.floor(engine.position() / L) * L, L); }
+  if (v === 'worlds') { app.worlds.update(); app.worlds.layout(); }
   ink._g = null; stage.dirty = true;
 };
 
@@ -173,7 +175,7 @@ let queued = false; const refresh = app.refresh = () => { if (queued) return; qu
 let seekKey = '';
 function refreshNow() {
   queued = false; const p = store.project, rec = app.recording, on = playing(); if (rec) body.dataset.rec = ''; else delete body.dataset.rec; if (app.fit && !store.track(ink.trackId).events.some(e => app.fit.base.tracks.find(t => t.id === ink.trackId).events.some(x => x.id === e.id))) app.fit = null;
-  playBtn.replaceChildren(icon(on ? 'pause' : 'play')); playBtn.setAttribute('aria-label', on ? 'Pause' : 'Play'); playBtn.title = `${on ? 'Pause' : 'Play'} (Space)`; undoBtn.disabled = !store.undoStack.length || !!rec; redoBtn.disabled = !store.redoStack.length || !!rec;
+  playBtn.replaceChildren(icon(on ? 'pause' : 'play')); playBtn.setAttribute('aria-label', on ? 'Pause' : 'Play'); playBtn.title = `${on ? 'Pause' : 'Play'} (Space)`; { const w = app.view === 'worlds' && app.worlds; undoBtn.disabled = w ? !w.canUndo : !store.undoStack.length || !!rec; redoBtn.disabled = w ? !w.canRedo : !store.redoStack.length || !!rec; }
   if (document.activeElement !== titleIn) titleIn.value = rec ? rec.name : p.title; titleIn.readOnly = !!rec; MAC.forEach(f => f()); leadRow();
   if (app.view === 'play') fill(meta, rec ? h('span', { class: 'note' }, 'This recording has no editable notes. The light follows its sound.') : [select('Palette', Object.entries(PALETTES).map(([k, v]) => [k, v.name]), p.palette, app.setPalette, { k: 'pal' }), h('span', { class: 'quiet num' }, `${p.key} · ${Math.round(p.tempo)} BPM${p.bars > 8 ? ` · ${p.bars} bars` : ''}`)]);
   $('macros').hidden = !!rec; fill(takeHost, rec || store.takes.length < 2 ? h('span', { class: 'quiet num', style: 'white-space:nowrap' }, rec ? fmtTime(rec.length) : `Take ${p.take}`) : select('Take', store.takes.map(t => [t.n, `Take ${t.n}`]), p.take, v => app.toTake(+v), { k: 'take' }));
@@ -208,7 +210,7 @@ addEventListener('keydown', e => {
   const t = e.target, native = t.closest?.('input,select,textarea,button,a,summary,[role=button],dialog'), typing = t.closest?.('input:not([type=range]):not([type=checkbox]),select,textarea'), mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'z' && !typing && !t.closest?.('dialog')) { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); return; } if (mod || e.altKey) return;
   if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { if (ink.busy) ink.cancel(); else if (ink.ghosts) ghost(false); else if (body.classList.contains('sheet')) body.classList.remove('sheet'); else if ($('inspector').dataset.snap !== 'compact' && innerWidth < 768 && app.view === 'draw') $('inspector').setSnap('compact'); else if (engine.pending) engine.cancelPending(); else if (ink.sel.size) { ink.sel.clear(); refresh(); } else if (app.view !== 'play') app.setView('play'); return; }
-  if (native) return; if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) e.shiftKey ? app.stop() : app.toggle(); } else if (app.tool !== 'pads' || app.view !== 'draw') { if (e.key === 'n' && !e.repeat && !app.recording) { if (!app.started) go.click(); else app.newTake(); } else if ('123'.includes(e.key)) app.setView(['play', 'draw', 'watch'][e.key - 1]); }
+  if (native) return; if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) e.shiftKey ? app.stop() : app.toggle(); } else if (app.tool !== 'pads' || app.view !== 'draw') { if (e.key === 'n' && !e.repeat && !app.recording) { if (!app.started) go.click(); else app.newTake(); } else if ('1234'.includes(e.key)) app.setView(['play', 'worlds', 'draw', 'watch'][e.key - 1]); }
 });
 
 /* ---------- saving ---------- */
@@ -237,7 +239,7 @@ app.openFile = async f => {
 };
 app.openRecording = async (blob, meta = null) => {
   const { Recording } = await import('./io/recording.js'); if (engine.playing) engine.pause(); if (!engine.prepare()) { app.toast('This browser has no Web Audio.'); return; } const r = new Recording(app, blob, meta); try { await r.ready(); } catch { r.close(); app.toast('This browser cannot play that file. Try MP3, M4A or WAV.', { keep: true }); return; }
-  closeRecording(); app.recording = stage.recording = r; for (const n of ['play', 'pause', 'ended', 'durationchange']) r.el.addEventListener(n, refresh); if (app.view === 'draw') app.setView('play'); refresh(); lib.addRecording({ id: r.id, name: r.name, at: Date.now(), type: blob.type, blob }).then(ok => { if (!ok && lib.ok) app.toast('There is no room to store this recording. It plays for this visit.'); });
+  closeRecording(); app.recording = stage.recording = r; for (const n of ['play', 'pause', 'ended', 'durationchange']) r.el.addEventListener(n, refresh); if (app.view === 'draw' || app.view === 'worlds') app.setView('play'); refresh(); lib.addRecording({ id: r.id, name: r.name, at: Date.now(), type: blob.type, blob }).then(ok => { if (!ok && lib.ok) app.toast('There is no room to store this recording. It plays for this visit.'); });
   r.analyze(id => { if (app.recording !== r) return; if (id) { stage.scene(id); app.toast(`Scene chosen from the sound: ${SCENES.find(s => s.id === id).name}.`); } refresh(); }); app.play();
 };
 function closeRecording() { if (!app.recording) return; app.recording.close(); app.recording = stage.recording = null; stage.scene(store.project.scene.id); }
